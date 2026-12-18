@@ -9,7 +9,7 @@ hidden. Click one to open it.
 It works with **"Automatically hide and show the menu bar"** turned on. Most
 menu bar managers don't.
 
-<p align="center"><img src="assets/screenshot-panel.png" width="556" alt="The Mental Menubar panel: items hidden by the notch on top, the rest of the menu bar below"></p>
+<p align="center"><img src="assets/screenshot-panel-gradient.png" width="638" alt="The Mental Menubar panel: items hidden by the notch on top, the rest of the menu bar below"></p>
 
 ## Install
 
