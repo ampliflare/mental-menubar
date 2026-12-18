@@ -20,6 +20,16 @@ menu bar managers don't.
 
 Needs macOS 14 Sonoma or later, on Apple Silicon or Intel.
 
+Or with [Homebrew](https://github.com/ampliflare/homebrew-tap):
+
+```sh
+brew tap ampliflare/tap
+brew trust --cask ampliflare/tap/mental-menubar
+brew install --cask ampliflare/tap/mental-menubar
+```
+
+The cask follows each new release within about six hours.
+
 ## Use
 
 - **Open the panel:** click the Mental Menubar icon in the menu bar, or press
