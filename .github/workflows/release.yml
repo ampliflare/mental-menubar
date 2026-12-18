@@ -1,0 +1,98 @@
+# Pushing a tag like v0.2.0 builds the app, signs and notarizes it, and
+# publishes a GitHub release with the zip and its checksum.
+# The tag must equal "v" plus the version in VERSION.
+# A tag with a dash, like v0.2.0-beta.1, becomes a pre-release.
+#
+# Release notes come from the tag's message: git tag -a v0.2.0 -m "What changed".
+#
+# Starting it by hand from the Actions tab builds and signs the app and keeps
+# the zip as a build artifact, without publishing a release.
+#
+# Secrets (set them with the ampliflare-secrets skill's set-github-secrets.sh):
+#   MACOS_CERT_P12, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY   Developer ID identity
+#   MACOS_NOTARY_KEY, MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER  App Store Connect API key
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and release
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check tag
+        if: env.IS_TAG == 'true'
+        run: |
+          want="v$(cat VERSION)"
+          if [[ "$GITHUB_REF_NAME" != "$want" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION ($want)"
+            exit 1
+          fi
+
+      - name: Set up signing keychain
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: |
+          for s in MACOS_CERT_P12 MACOS_CERT_PASSWORD MACOS_SIGN_IDENTITY MACOS_NOTARY_KEY; do
+            [[ -n "${!s}" ]] || { echo "::error::Missing secret $s. See the top of release.yml."; exit 1; }
+          done
+          ./scripts/ci/macos-keychain.sh setup
+
+      - name: Build, sign and notarize
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          swift --version
+          ./build.sh --release
+          ls -la dist
+
+      - name: Remove signing keychain
+        if: always()
+        run: ./scripts/ci/macos-keychain.sh cleanup
+
+      - name: Keep the zip
+        if: env.IS_TAG != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mental-menubar
+          path: dist/*
+          retention-days: 7
+
+      - name: Publish release
+        if: env.IS_TAG == 'true'
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          pre=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--prerelease)
+          # A rerun replaces the files of a release that already exists.
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" dist/* --verify-tag "${pre[@]}" \
+              --title "Mental Menubar $ver" --notes-from-tag
+          fi
