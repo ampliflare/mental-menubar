@@ -647,8 +647,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// top centre of the screen with the pointer.
     func toggle(anchor: NSRect?) {
         if panel.isVisible { hide(); return }
+        let revealing = model.revealMenuBar && !panelHolding && MenuBarHiding.isHidden
         if model.revealMenuBar, !panelHolding { panelHolding = MenuBarHiding.hold() }
         model.reload()
+        place(anchor: anchor)
+        panel.makeKeyAndOrderFront(nil)
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.hide()
+        }
+        // A hidden menu bar lays its items out as if the notch weren't there,
+        // so that first scan finds nothing hidden. Scan again once it's in.
+        if revealing { rescanWhenShown(anchor: anchor, since: Date()) }
+    }
+
+    /// Waits for the menu bar to finish sliding in, then lists the items again.
+    private func rescanWhenShown(anchor: NSRect?, since start: Date) {
+        guard panel.isVisible else { return }
+        let waited = Date().timeIntervalSince(start)
+        if !menuBarShown(), waited < 0.8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+                self?.rescanWhenShown(anchor: anchor, since: start)
+            }
+            return
+        }
+        // Give macOS a moment to push items under the notch.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.model.reload()
+            self.place(anchor: anchor)
+            Log.write("menu bar in after \(Int(waited * 1000)) ms, \(self.model.hidden.count) hidden")
+        }
+    }
+
+    /// Whether the menu bar is down, judged by our own item's window reaching
+    /// the top of its screen. True when there's nothing to judge by.
+    private func menuBarShown() -> Bool {
+        guard let w = statusItem?.button?.window else { return true }
+        let f = w.frame
+        guard let screen = NSScreen.screens.first(where: { $0.frame.minX <= f.midX && f.midX < $0.frame.maxX }) else { return true }
+        return abs(f.maxY - screen.frame.maxY) <= 1
+    }
+
+    /// Sizes the panel to its content and puts it under `anchor`.
+    private func place(anchor: NSRect?) {
         panel.layoutIfNeeded()
         let size = panel.contentViewController?.view.fittingSize ?? panel.frame.size
         let mouse = NSEvent.mouseLocation
@@ -667,10 +708,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let x = min(max(midX - size.width / 2, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
         panel.setFrame(NSRect(x: x, y: top - size.height, width: size.width, height: size.height), display: true)
-        panel.makeKeyAndOrderFront(nil)
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.hide()
-        }
     }
 
     func hide() {
