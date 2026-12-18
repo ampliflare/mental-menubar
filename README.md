@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/app-icon-256.png" width="128" height="128" alt=""></p>
+
 # Mental Menubar
 
 A small, free macOS app for the menu bar items hidden under your MacBook's
@@ -76,6 +78,13 @@ For debugging:
 
 [`release.yml`](.github/workflows/release.yml) then builds, signs, notarizes
 and publishes the release. Its header lists the secrets it needs.
+
+## Logo
+
+The leaky notch: a round badge with the notch cut out of its top and three
+drops falling out of it. They're the items the notch hides, let out, and a
+bit of sweat for an app called Mental Menubar. The masters are in
+[`assets/`](assets). `logo-small.svg` is the cut for 16 px, used in the menu bar.
 
 ## License
 

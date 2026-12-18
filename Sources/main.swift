@@ -626,7 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let icon = Bundle.main.image(forResource: "MenuBarIcon")
             ?? NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: nil)
         icon?.isTemplate = true
-        icon?.size = NSSize(width: 18, height: 18)
+        icon?.size = NSSize(width: 16, height: 16)
         icon?.accessibilityDescription = "Mental Menubar"
         item.button?.image = icon
         item.button?.target = self
