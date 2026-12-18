@@ -657,35 +657,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // A hidden menu bar lays its items out as if the notch weren't there,
         // so that first scan finds nothing hidden. Scan again once it's in.
-        if revealing { rescanWhenShown(anchor: anchor, since: Date()) }
+        if revealing { rescanWhenShown(anchor: anchor) }
     }
 
     /// Waits for the menu bar to finish sliding in, then lists the items again.
-    private func rescanWhenShown(anchor: NSRect?, since start: Date) {
-        guard panel.isVisible else { return }
-        let waited = Date().timeIntervalSince(start)
-        if !menuBarShown(), waited < 0.8 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
-                self?.rescanWhenShown(anchor: anchor, since: start)
+    /// It watches an item on a notched screen, as `open` does, since that's
+    /// the menu bar whose layout changes.
+    private func rescanWhenShown(anchor: NSRect?) {
+        let screens = ScreenInfo.all()
+        let onNotch = model.items.first { item in
+            screens.contains { $0.notch != nil && $0.frame.minX <= item.frame.midX && item.frame.midX < $0.frame.maxX }
+        }
+        let probe = onNotch ?? model.items.first
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let waited = probe.map { MenuBar.waitUntilSettled($0) } ?? 0
+            // Give macOS a moment to push items under the notch.
+            usleep(50_000)
+            DispatchQueue.main.async {
+                guard let self, self.panel.isVisible else { return }
+                self.model.reload()
+                self.place(anchor: anchor)
+                Log.write("menu bar in after \(waited) ms, \(self.model.hidden.count) hidden")
             }
-            return
         }
-        // Give macOS a moment to push items under the notch.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, self.panel.isVisible else { return }
-            self.model.reload()
-            self.place(anchor: anchor)
-            Log.write("menu bar in after \(Int(waited * 1000)) ms, \(self.model.hidden.count) hidden")
-        }
-    }
-
-    /// Whether the menu bar is down, judged by our own item's window reaching
-    /// the top of its screen. True when there's nothing to judge by.
-    private func menuBarShown() -> Bool {
-        guard let w = statusItem?.button?.window else { return true }
-        let f = w.frame
-        guard let screen = NSScreen.screens.first(where: { $0.frame.minX <= f.midX && f.midX < $0.frame.maxX }) else { return true }
-        return abs(f.maxY - screen.frame.maxY) <= 1
     }
 
     /// Sizes the panel to its content and puts it under `anchor`.
