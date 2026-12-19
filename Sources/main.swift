@@ -7,6 +7,7 @@
 //
 //   --list        print the items and where they sit, then exit
 //   --press N     open item N from --list, then exit
+//   --reveal N    have Hidden Bar, Ice or Thaw show item N, then hide it again
 //
 // MENTAL_MENUBAR_DEV_BACKGROUND=1 runs it with no Dock icon, no menu bar item and
 // no hotkey, and shows the panel off screen at x = -20000 so it can be
@@ -318,6 +319,9 @@ enum MenuBar {
     static func open(_ item: BarItem, target: CGPoint, holding: Bool, done: (() -> Void)? = nil) {
         let beforeCG = Set(shownWindows(of: item.pid).keys)
         DispatchQueue.global(qos: .userInitiated).async {
+            // An item Hidden Bar, Ice or Thaw pushed off screen opens its menu
+            // off screen too, so have the manager show it first.
+            let revealed = revealHiddenByManager(item)
             let settleMs = holding ? waitUntilSettled(item) : 0
             let start = Date()
             // An item that shows a menu often doesn't answer until the menu
@@ -347,8 +351,9 @@ enum MenuBar {
             let windows = appeared.map { "#\($0.0) layer \($0.1.layer) at \(Int($0.1.bounds.minX)),\(Int($0.1.bounds.minY)) \(Int($0.1.bounds.width))x\(Int($0.1.bounds.height))" }
             Log.write("\(item.name) [\(item.placement.rawValue), x=\(Int(item.frame.minX))]: settled in \(settleMs) ms, AXPress=\(err.rawValue) in \(pressMs) ms, "
                 + (windows.isEmpty ? "nothing opened after \(waitMs) ms" : "opened \(windows.joined(separator: "; ")) after \(waitMs) ms"))
-            if holding {
-                // Keep the menu bar shown until what opened has closed.
+            if holding || revealed != nil {
+                // Keep the menu bar, and the manager's items, shown until what
+                // opened has closed.
                 let ids = Set(appeared.map { $0.0 })
                 let shownAt = Date()
                 while !ids.isEmpty, Date().timeIntervalSince(shownAt) < 30 * 60,
@@ -356,7 +361,8 @@ enum MenuBar {
                     usleep(150_000)
                 }
                 Log.write("\(item.name) closed after \(Int(Date().timeIntervalSince(shownAt))) s")
-                MenuBarHiding.release()
+                if let toggle = revealed { rehide(item, with: toggle) }
+                if holding { MenuBarHiding.release() }
             }
             DispatchQueue.main.async { done?() }
         }
@@ -382,6 +388,76 @@ enum MenuBar {
             usleep(16_000)
         }
         return Int(Date().timeIntervalSince(start) * 1000)
+    }
+
+    // MARK: Menu bar managers
+
+    /// Hidden Bar, Ice and Thaw hide items by widening a divider, which pushes
+    /// everything left of it off screen. What such an item opens lands off
+    /// screen too, so the manager has to show its items first. Bartender is
+    /// left out: it's closed source, and how it hides items isn't known.
+    static let managers: [(bundleID: String, name: String, toggleIDs: [String])] = [
+        ("com.dwarvesv.minimalbar", "Hidden Bar", ["hiddenbar_expandcollapse"]),
+        ("com.jordanbaird.Ice", "Ice", ["Ice.ControlItem.Visible", "IceIcon"]),
+        ("com.stonerl.Thaw", "Thaw", ["Thaw.ControlItem.Visible"]),
+    ]
+
+    /// The item that shows a running manager's hidden items, as the arrow in
+    /// Hidden Bar or the app's icon in Ice and Thaw.
+    static func managerToggle() -> (name: String, element: AXUIElement)? {
+        for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+            guard let id = app.bundleIdentifier,
+                  let manager = managers.first(where: { id.hasPrefix($0.bundleID) }) else { continue }
+            let appEl = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(appEl, 0.3)
+            guard let barRef = AX.attr(appEl, "AXExtrasMenuBar"), CFGetTypeID(barRef) == AXUIElementGetTypeID() else { continue }
+            // Its dividers are thousands of points wide while collapsed; the
+            // toggle is a normal-sized item.
+            let items = AX.children(barRef as! AXUIElement).compactMap { el -> (AXUIElement, CGRect, String)? in
+                guard let f = AX.frame(el), f.width > 0, f.width < 400 else { return nil }
+                return (el, f, AX.string(el, "AXIdentifier") ?? "")
+            }
+            if let named = items.first(where: { manager.toggleIDs.contains($0.2) }) {
+                return (manager.name, named.0)
+            }
+            // Without a known identifier, the toggle is the manager's rightmost
+            // item: its dividers sit to the left of it.
+            if let rightmost = items.max(by: { $0.1.minX < $1.1.minX }) {
+                return (manager.name, rightmost.0)
+            }
+        }
+        return nil
+    }
+
+    /// Asks the running manager to show its hidden items, then waits for
+    /// `item` to come on screen. Returns the toggle to press again afterwards,
+    /// or nil when there was nothing to do or it didn't work.
+    static func revealHiddenByManager(_ item: BarItem) -> (name: String, element: AXUIElement)? {
+        // Where the item is now, not when the panel scanned: the manager may
+        // have hidden its items again since.
+        guard let current = AX.frame(item.element), placement(of: current, on: ScreenInfo.all()) == .offScreen,
+              let toggle = managerToggle() else { return nil }
+        let start = Date()
+        AXUIElementSetMessagingTimeout(toggle.element, 0.5)
+        let err = AXUIElementPerformAction(toggle.element, kAXPressAction as CFString)
+        var now = current
+        while Date().timeIntervalSince(start) < 1.0 {
+            if let f = AX.frame(item.element) { now = f }
+            if placement(of: now, on: ScreenInfo.all()) != .offScreen { break }
+            usleep(16_000)
+        }
+        let shown = placement(of: now, on: ScreenInfo.all()) != .offScreen
+        Log.write("\(item.name) [off screen, x=\(Int(current.minX))]: pressed \(toggle.name)'s toggle (AXPress=\(err.rawValue)), "
+            + (shown ? "item at x=\(Int(now.minX)) after" : "item still off screen after")
+            + " \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+        return shown ? toggle : nil
+    }
+
+    /// Hides the manager's items again, unless it already did that itself.
+    static func rehide(_ item: BarItem, with toggle: (name: String, element: AXUIElement)) {
+        guard let f = AX.frame(item.element), placement(of: f, on: ScreenInfo.all()) != .offScreen else { return }
+        let err = AXUIElementPerformAction(toggle.element, kAXPressAction as CFString)
+        Log.write("  pressed \(toggle.name)'s toggle again to hide its items (AXPress=\(err.rawValue))")
     }
 
     static func rescue(_ item: BarItem, opened: [CGRect], target: CGPoint) {
@@ -740,12 +816,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 // MARK: - Entry point
 
 let args = CommandLine.arguments
-if args.contains("--list") || args.contains("--press") {
+if args.contains("--list") || args.contains("--press") || args.contains("--reveal") {
     guard AXIsProcessTrusted() else {
         print("No Accessibility access. Grant it to the app running this (Terminal, iTerm…) in System Settings.")
         exit(1)
     }
     let items = MenuBar.scan()
+    if let i = args.firstIndex(of: "--reveal") {
+        guard i + 1 < args.count, let n = Int(args[i + 1]), items.indices.contains(n) else {
+            print("Usage: --reveal N, where N is a number from --list")
+            exit(1)
+        }
+        let item = items[n]
+        print("\(item.name): \(item.placement.rawValue) at x=\(Int(item.frame.minX))")
+        guard let toggle = MenuBar.revealHiddenByManager(item) else {
+            print(MenuBar.managerToggle().map { "\($0.name) didn't bring it on screen" } ?? "No Hidden Bar, Ice or Thaw running, or the item isn't off screen")
+            Log.queue.sync {}
+            exit(1)
+        }
+        let f = AX.frame(item.element) ?? .zero
+        print("\(toggle.name) showed it: now \(MenuBar.placement(of: f, on: ScreenInfo.all()).rawValue) at x=\(Int(f.minX))")
+        usleep(500_000)
+        MenuBar.rehide(item, with: toggle)
+        usleep(500_000)
+        let after = AX.frame(item.element) ?? .zero
+        print("After hiding again: \(MenuBar.placement(of: after, on: ScreenInfo.all()).rawValue) at x=\(Int(after.minX))")
+        Log.queue.sync {}
+        exit(0)
+    }
     if let i = args.firstIndex(of: "--press") {
         guard i + 1 < args.count, let n = Int(args[i + 1]), items.indices.contains(n) else {
             print("Usage: --press N, where N is a number from --list")

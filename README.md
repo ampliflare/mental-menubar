@@ -42,8 +42,11 @@ The cask follows each new release within about six hours.
   while an item's menu is open. See below for why.
 - **Open at login.**
 
-Don't run it alongside Hidden Bar, Ice or Bartender. Those apps push items off
-screen, and then whatever an item opens appears off screen too.
+**With Hidden Bar, Ice or Thaw.** These apps hide items by pushing them off
+screen, and an item opens its menu next to itself. So when you click one of
+them, Mental Menubar has the app show its items first. Once the menu closes,
+it hides them again. This is tested with Hidden Bar. Bartender isn't supported
+yet.
 
 ## How it works
 
