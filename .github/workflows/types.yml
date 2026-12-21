@@ -1,0 +1,19 @@
+name: types
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: types-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  video:
+    uses: purplecandy/reusables/.github/workflows/ts-typecheck.yml@v1
+    with:
+      working-directory: video
